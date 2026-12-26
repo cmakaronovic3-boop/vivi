@@ -28,12 +28,16 @@ class Fx {
     }
 
     static void set(Context ctx, boolean on, Consumer<String> done) {
-        float s = prefs(ctx).getInt("s", 150) / 100f, c = prefs(ctx).getInt("c", 115) / 100f, t = (1 - c) / 2;
+        int percent = prefs(ctx).getInt("s", 150);
+        float s = on ? percent / 100f : 1f, c = prefs(ctx).getInt("c", 115) / 100f, t = (1 - c) / 2;
         String z = " f 0", d = " f " + c;
-        String cmd = on
-                ? "service call SurfaceFlinger 1022 f " + s + " && service call SurfaceFlinger 1015 i32 1"
-                  + d + z + z + z + z + d + z + z + z + z + d + z + " f " + t + " f " + t + " f " + t + " f 1"
-                : "service call SurfaceFlinger 1022 f 1 && service call SurfaceFlinger 1015 i32 0";
+        String matrix = on
+                ? " i32 1" + d + z + z + z + z + d + z + z + z + z + d + z + " f " + t + " f " + t + " f " + t + " f 1"
+                : " i32 0";
+        // Если SurfaceFlinger запрещён, пишем насыщенность в свойство: она читается при загрузке
+        String cmd = "r=$(service call SurfaceFlinger 1022 f " + s + " 2>&1); case \"$r\" in "
+                + "*\"not permitted\"*) setprop persist.sys.sf.color_saturation " + s + " && echo REBOOT ;; "
+                + "*) echo \"$r\"; service call SurfaceFlinger 1015" + matrix + " ;; esac";
         new Thread(() -> {
             String error = null;
             try {
@@ -52,8 +56,12 @@ class Fx {
                         p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
                     }
                     String out = read(p.getInputStream()) + read(p.getErrorStream());
-                    if (p.waitFor() != 0 || out.contains("Error")) {
-                        error = "Телефон не дал изменить цвета\nНа Xiaomi включите «Отладка по USB (настройки безопасности)», перезагрузите телефон и снова запустите Shizuku." + info(out);
+                    int code = p.waitFor();
+                    if (out.contains("REBOOT")) {
+                        error = on ? "Перезагрузите телефон\nНасыщенность " + percent + "% записана. Контраст этим способом не меняется. Если после перезагрузки цвета те же, телефон это значение не использует."
+                                : "Перезагрузите телефон\nОбычная насыщенность записана.";
+                    } else if (code != 0 || out.contains("Error")) {
+                        error = "Без root не получилось\nТелефон не дал изменить цвета." + info(out);
                     } else {
                         prefs(ctx).edit().putInt("boot", on ? boot(ctx) : -1).apply();
                     }
