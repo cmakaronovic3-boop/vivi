@@ -2,7 +2,8 @@ package com.vivid;
 
 import android.content.*;
 import android.content.pm.PackageManager;
-import android.os.*;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import java.lang.reflect.Method;
 import java.util.Scanner;
