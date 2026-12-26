@@ -2,9 +2,11 @@ package com.vivid;
 
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.util.Scanner;
 import java.util.function.Consumer;
@@ -13,8 +15,17 @@ import rikka.shizuku.Shizuku;
 class Fx {
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("fx", 0); }
     static int boot(Context c) { return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, 0); }
-    // после перезагрузки эффект сбрасывается, поэтому помним номер загрузки
     static boolean isOn(Context c) { return prefs(c).getInt("boot", -1) == boot(c); }
+
+    static String read(InputStream stream) {
+        Scanner in = new Scanner(stream).useDelimiter("\\A");
+        return in.hasNext() ? in.next() : "";
+    }
+
+    static String info(String detail) {
+        return "\n\nПодробности (пришлите скриншот): " + Build.MANUFACTURER + " " + Build.MODEL
+                + ", Android " + Build.VERSION.RELEASE + "\n" + detail;
+    }
 
     static void set(Context ctx, boolean on, Consumer<String> done) {
         float s = prefs(ctx).getInt("s", 150) / 100f, c = prefs(ctx).getInt("c", 115) / 100f, t = (1 - c) / 2;
@@ -27,24 +38,30 @@ class Fx {
             String error = null;
             try {
                 for (int i = 0; i < 20 && !Shizuku.pingBinder(); i++) Thread.sleep(100);
-                Process p;
-                if (Shizuku.pingBinder()) {
-                    if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-                        Shizuku.requestPermission(1);
-                        throw new Exception("разрешите доступ в Shizuku и повторите");
-                    }
-                    Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
-                    m.setAccessible(true);
-                    p = (Process) m.invoke(null, new String[]{"sh", "-c", cmd}, null, null);
+                boolean shizuku = Shizuku.pingBinder();
+                if (shizuku && Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                    Shizuku.requestPermission(1);
+                    error = "Нужно разрешение\nРазрешите доступ в окне Shizuku.";
                 } else {
-                    p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                    Process p;
+                    if (shizuku) {
+                        Method m = Shizuku.class.getDeclaredMethod("newProcess", String[].class, String[].class, String.class);
+                        m.setAccessible(true);
+                        p = (Process) m.invoke(null, new String[]{"sh", "-c", cmd}, null, null);
+                    } else {
+                        p = Runtime.getRuntime().exec(new String[]{"su", "-c", cmd});
+                    }
+                    String out = read(p.getInputStream()) + read(p.getErrorStream());
+                    if (p.waitFor() != 0 || out.contains("Error")) {
+                        error = "Телефон не дал изменить цвета\nНа Xiaomi включите «Отладка по USB (настройки безопасности)», перезагрузите телефон и снова запустите Shizuku." + info(out);
+                    } else {
+                        prefs(ctx).edit().putInt("boot", on ? boot(ctx) : -1).apply();
+                    }
                 }
-                Scanner in = new Scanner(p.getInputStream()).useDelimiter("\\A");
-                String out = in.hasNext() ? in.next() : "";
-                if (p.waitFor() != 0 || out.contains("Error")) throw new Exception(out);
-                prefs(ctx).edit().putInt("boot", on ? boot(ctx) : -1).apply();
             } catch (Exception e) {
-                error = "Не получилось (Shizuku запущен?): " + e.getMessage();
+                Throwable x = e.getCause() != null ? e.getCause() : e;
+                error = (Shizuku.pingBinder() ? "Не удалось выполнить команду"
+                        : "Shizuku не запущен\nОткройте Shizuku, нажмите «Запуск» и вернитесь в Vivid.") + info(x.toString());
             }
             String result = error;
             new Handler(Looper.getMainLooper()).post(() -> done.accept(result));
